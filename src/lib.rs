@@ -202,6 +202,34 @@ impl Terrain {
         (x < self.width && y < self.height).then(|| &mut self.points[(y * self.width + x) as usize])
     }
 
+    /// The ground's height at a point of the grid in world units: its
+    /// height over [`ZERO_HEIGHT`] a quarter, and 128 a cliff level over
+    /// the second (World Editor's). Edemium's 472 over zero on level 2:
+    /// 118.
+    pub fn point_z(p: &Point) -> f32 {
+        (f32::from(p.height) - f32::from(ZERO_HEIGHT)) / 4.0 + (f32::from(p.layer_height()) - 2.0) * 128.0
+    }
+
+    /// The ground's height at the world position (`wx`, `wy`): its four
+    /// points' [`point_z`](Self::point_z) blended by where it is between
+    /// them (World Editor's 6052 a region's sound there: Edemium's at
+    /// (-192, 1504), points 472, 471, 474, 471 over zero, 118.06, written
+    /// 118.1). Outside the grid, its nearest edge.
+    pub fn ground_z(&self, wx: f32, wy: f32) -> Option<f32> {
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let fx = ((wx - self.offset_x) / CELL).clamp(0.0, (self.width - 1) as f32);
+        let fy = ((wy - self.offset_y) / CELL).clamp(0.0, (self.height - 1) as f32);
+        let (x0, y0) = (fx.floor() as u32, fy.floor() as u32);
+        let (x1, y1) = ((x0 + 1).min(self.width - 1), (y0 + 1).min(self.height - 1));
+        let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+        let z = |x, y| Self::point_z(self.point(x, y).unwrap());
+        let bottom = z(x0, y0) + (z(x1, y0) - z(x0, y0)) * tx;
+        let top = z(x0, y1) + (z(x1, y1) - z(x0, y1)) * tx;
+        Some(bottom + (top - bottom) * ty)
+    }
+
     /// The world position of point (`x`, `y`).
     pub fn world(&self, x: u32, y: u32) -> (f32, f32) {
         (

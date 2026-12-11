@@ -143,3 +143,14 @@ fn corpus() {
     assert!(files > 0, "no war3map.w3e under {dir}");
     eprintln!("{files} files, {points} points");
 }
+
+/// The ground's height between points, blended (Edemium's numbers).
+#[test]
+fn the_ground_between_points() {
+    let p = |h: u16| Point { height: ZERO_HEIGHT + h, layer: 2, ..Default::default() };
+    let t = Terrain { version: 11, tileset: b'L', custom_tilesets: 0, ground: vec![], cliffs: vec![], width: 2, height: 2, offset_x: -256.0, offset_y: 1408.0, points: vec![p(472), p(471), p(474), p(471)] };
+    assert_eq!(Terrain::point_z(&t.points[0]), 118.0);
+    let z = t.ground_z(-192.0, 1504.0).unwrap();
+    assert!((z - 118.0625).abs() < 1e-4, "{z}");
+    assert_eq!(t.ground_z(-1000.0, 0.0), Some(118.0));
+}
