@@ -16,6 +16,7 @@
 //! stored and reads its flags from them. The format, and which game writes
 //! which version, is in the README.
 
+pub mod ramps;
 pub mod text;
 
 pub use parser_rs::bin::Rawcode;
@@ -216,6 +217,17 @@ impl Terrain {
     /// (-192, 1504), points 472, 471, 474, 471 over zero, 118.06, written
     /// 118.1). Outside the grid, its nearest edge.
     pub fn ground_z(&self, wx: f32, wy: f32) -> Option<f32> {
+        self.blended(wx, wy, |x, y| Self::point_z(self.point(x, y).unwrap()))
+    }
+
+    /// [`ground_z`](Self::ground_z) with the ramps' points taken up
+    /// ([`ramps`]): World Editor's height of a region's sound.
+    pub fn ramped_z(&self, wx: f32, wy: f32) -> Option<f32> {
+        let ramps = ramps::Ramps::new(self);
+        self.blended(wx, wy, |x, y| Self::point_z(self.point(x, y).unwrap()) + ramps.raise(x as usize, y as usize))
+    }
+
+    fn blended(&self, wx: f32, wy: f32, z: impl Fn(u32, u32) -> f32) -> Option<f32> {
         if self.width == 0 || self.height == 0 {
             return None;
         }
@@ -224,7 +236,6 @@ impl Terrain {
         let (x0, y0) = (fx.floor() as u32, fy.floor() as u32);
         let (x1, y1) = ((x0 + 1).min(self.width - 1), (y0 + 1).min(self.height - 1));
         let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
-        let z = |x, y| Self::point_z(self.point(x, y).unwrap());
         let bottom = z(x0, y0) + (z(x1, y0) - z(x0, y0)) * tx;
         let top = z(x0, y1) + (z(x1, y1) - z(x0, y1)) * tx;
         Some(bottom + (top - bottom) * ty)
