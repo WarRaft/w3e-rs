@@ -20,7 +20,7 @@
 //! Text gives a [`Header`], which [`Header::apply`] puts onto the file it
 //! came from: the points stay. So the grid's size can't change, and the
 //! texture lists can change only so that every point still has its
-//! texture; a new version moves every point's flags. A field left out
+//! texture (told by its code); a new version moves every point's flags. A field left out
 //! keeps the file's value. Numbers are written as the shortest decimal
 //! that reads back as the same `f32`, so unchanged text gives back the
 //! exact bytes.
@@ -178,69 +178,127 @@ pub struct Header {
 }
 
 impl Header {
-    /// Puts the header onto `t`, the file the text came from, its points
-    /// kept. Fails, changing nothing, when the points don't allow it: a
-    /// different grid size, a point whose texture the lists no longer
-    /// have, flags the new version can't hold.
-    pub fn apply(&self, t: &mut Terrain) -> Result<(), String> {
-        let mut new = t.clone();
-        if let Some(v) = self.version {
-            new.set_version(v)?;
+    /// The header's fields over `t`'s, as they're said: nothing compared,
+    /// `t`'s points left alone.
+    pub fn over(&self, t: &Terrain) -> Terrain {
+        Terrain {
+            version: self.version.unwrap_or(t.version),
+            tileset: self.tileset.unwrap_or(t.tileset),
+            custom_tilesets: self.custom_tilesets.unwrap_or(t.custom_tilesets),
+            ground: self.ground.clone().unwrap_or_else(|| t.ground.clone()),
+            cliffs: self.cliffs.clone().unwrap_or_else(|| t.cliffs.clone()),
+            width: self.width.unwrap_or(t.width),
+            height: self.height.unwrap_or(t.height),
+            offset_x: self.offset_x.unwrap_or(t.offset_x),
+            offset_y: self.offset_y.unwrap_or(t.offset_y),
+            points: t.points.clone(),
         }
-        for (name, set, has) in [
-            ("width", self.width, t.width),
-            ("height", self.height, t.height),
-        ] {
+    }
+
+    /// Puts the header onto `t`, whose points stay: each keeps its
+    /// texture by its code, wherever the lists have it now. A code whose
+    /// place another takes is replaced (its points retextured), while the
+    /// others keep theirs. Fails, changing nothing, when the points don't
+    /// allow it: a different grid size, a texture used that the lists no
+    /// longer have, what the new version can't hold.
+    pub fn apply(&self, t: &mut Terrain) -> Result<(), Refused> {
+        for (key, set, has) in [("width", self.width, t.width), ("height", self.height, t.height)] {
             if let Some(n) = set.filter(|&n| n != has) {
-                return Err(format!(
-                    "the {name} is {has}, as the file's points are laid out; {n} would need other points"
-                ));
+                return Err(Refused { key, message: format!("the {key} is {has}, as the points are laid out; {n} would need other points (the World Editor resizes a map)") });
             }
         }
-        if let Some(c) = self.tileset {
-            new.tileset = c;
+        let mut new = t.clone();
+        let lists = [("ground", self.ground.as_ref()), ("cliffs", self.cliffs.as_ref())];
+        // Renumbered where every texture fits: in the wider version.
+        let version = self.version.unwrap_or(t.version);
+        let refused = |key| move |message| Refused { key, message };
+        if version > new.version {
+            new.set_version(version).map_err(refused("version"))?;
         }
-        if let Some(n) = self.custom_tilesets {
-            new.custom_tilesets = n;
+        for (key, list) in lists {
+            let Some(list) = list else { continue };
+            let ground = key == "ground";
+            let v = new.flags_version();
+            let (was, used) = if ground { (&new.ground, new.texture_usage()) } else { (&new.cliffs, new.cliff_usage()[..NO_CLIFF].to_vec()) };
+            if was != list {
+                let to = places(was, list, &used).map_err(refused(key))?;
+                let most = if ground { v.textures() } else { NO_CLIFF };
+                if let Some(j) = to.iter().zip(&used).filter(|(_, n)| **n > 0).map(|(j, _)| *j).find(|j| *j >= most) {
+                    return Err(Refused { key, message: format!("points use {}, and version {} holds {most} {key} textures", code_text(list[j]), new.version) });
+                }
+                for p in &mut new.points {
+                    if ground {
+                        if let Some(&j) = to.get(p.texture(v) as usize) {
+                            p.set_texture(v, j as u16);
+                        }
+                    } else if let Some(&j) = to.get(p.cliff_texture() as usize) {
+                        p.set_cliff_texture(j as u8);
+                    }
+                }
+            }
+            *if ground { &mut new.ground } else { &mut new.cliffs } = list.clone();
         }
-        if let Some(x) = self.offset_x {
-            new.offset_x = x;
-        }
-        if let Some(y) = self.offset_y {
-            new.offset_y = y;
-        }
-        if let Some(ground) = &self.ground {
-            new.ground = ground.clone();
-        }
-        if let Some(cliffs) = &self.cliffs {
-            new.cliffs = cliffs.clone();
-        }
-        if let Some((i, n)) = new
-            .texture_usage()
-            .iter()
-            .enumerate()
-            .skip(new.ground.len())
-            .find(|(_, n)| **n > 0)
-        {
-            return Err(format!(
-                "{n} points use ground texture {i}, and the list has {}: each point keeps its texture's place in the list",
-                new.ground.len()
-            ));
-        }
-        if let Some((i, n)) = new.cliff_usage()[..NO_CLIFF]
-            .iter()
-            .enumerate()
-            .skip(new.cliffs.len())
-            .find(|(_, n)| **n > 0)
-        {
-            return Err(format!(
-                "{n} points use cliff texture {i}, and the list has {}: each point keeps its texture's place in the list",
-                new.cliffs.len()
-            ));
-        }
+        new.set_version(version).map_err(refused("version"))?;
+        new.tileset = self.tileset.unwrap_or(new.tileset);
+        new.custom_tilesets = self.custom_tilesets.unwrap_or(new.custom_tilesets);
+        new.offset_x = self.offset_x.unwrap_or(new.offset_x);
+        new.offset_y = self.offset_y.unwrap_or(new.offset_y);
         *t = new;
         Ok(())
     }
+}
+
+/// Why a header can't be a terrain's ([`Header::apply`]), and which field
+/// says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub key: &'static str,
+    pub message: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<Refused> for String {
+    fn from(r: Refused) -> String {
+        r.message
+    }
+}
+
+/// Where each texture of the list `was` is in the list `now`, by its code
+/// (one of several alike by its turn); `used`, how many points use each.
+fn places(was: &[Rawcode], now: &[Rawcode], used: &[usize]) -> Result<Vec<usize>, String> {
+    let mut taken = vec![false; now.len()];
+    let to: Vec<Option<usize>> = was
+        .iter()
+        .map(|c| {
+            let j = (0..now.len()).find(|&j| !taken[j] && now[j] == *c)?;
+            taken[j] = true;
+            Some(j)
+        })
+        .collect();
+    let moved = to.iter().enumerate().any(|(i, j)| j.is_some_and(|j| j != i));
+    // (Points with a texture past the list: which it's to be can't be told.)
+    let past: usize = used.iter().skip(was.len()).sum();
+    if moved && past > 0 {
+        return Err(format!("{past} points use a texture past the end of the list, so its textures can't be moved"));
+    }
+    to.iter()
+        .enumerate()
+        .map(|(i, j)| {
+            let n = used.get(i).copied().unwrap_or(0);
+            match j {
+                Some(j) => Ok(*j),
+                None if n == 0 => Ok(i),
+                None if !moved && taken.get(i) == Some(&false) => Ok(i),
+                None if moved && taken.contains(&false) => Err(format!("{n} points use {}, which is gone while others moved: which is in its place can't be told (put another in its place first, then move)", code_text(was[i]))),
+                None => Err(format!("{n} points use {}, which the list no longer has: put another code in its place, or take it off the ground first", code_text(was[i]))),
+            }
+        })
+        .collect()
 }
 
 /// What [`from_text`] read: the header when the text has no errors, and

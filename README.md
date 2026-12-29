@@ -2,18 +2,19 @@
 
 Reader and writer for `war3map.w3e`, the terrain: tilesets and per grid
 point the ground height, water, texture, cliffs and flags; a text form of
-the header. [wc3-mcp](../wc3-mcp)'s terrain tools are built on it; the
+the header, and the points on their own beside it. [wc3-mcp](../wc3-mcp)'s terrain tools are built on it; the
 wc3-rs editor opens `.w3e` as the header's text with inlay hints.
 
 ## At a glance
 
 - **Code:** `src/lib.rs` (`parse`, `to_bytes`, `Terrain`: `point_mut`,
   `flags_version`, `set_version`, `world`; `Point`), `src/text.rs`
-  (`Header`, `Header::apply`, `hint`, `Usage`), `src/main.rs` (CLI:
+  (`Header`, `Header::apply`, `hint`, `Usage`), `src/points.rs` (the
+  points' file, `join` with the header), `src/main.rs` (CLI:
   `w3e-rs file` check; `--info`: tilesets, size, points per texture).
 - **Build / test:** `cargo test`; `W3E_CORPUS=<folder of map folders>
-  cargo test --release corpus -- --ignored`. Exact on 207 files (~4
-  million points), text too.
+  cargo test --release corpus -- --ignored`. Exact on the game folder's
+  272 maps (~4 million points), as text and points too.
 
 ## Rules
 
@@ -30,9 +31,10 @@ wc3-rs editor opens `.w3e` as the header's text with inlay hints.
   count from `Usage` and names from the game's files, size in cells, world
   span).
 - **`Header::apply`** puts text onto the file it came from, keeping its
-  points: the grid size can't change; a texture list can change as long as
-  every used texture keeps its place (replacing a code retextures its
-  points, removing a used one is refused); a new version moves the flags;
+  points: the grid size can't change; textures are told by their codes
+  (moved or added, the points are renumbered; another code in one's place
+  retextures its points; removing a used one, or replacing one while others
+  move, is refused: `Refused` names the field); a new version moves the flags;
   a field left out keeps the file's value. Unchanged text gives the exact
   bytes.
 
@@ -60,6 +62,9 @@ blight, `0x40` water, `0x80` boundary; v12 two bytes — 6 bits texture,
 `0x40` ramp, `0x80` blight, `0x100` water, `0x200` boundary (a point is 8
 bytes). Points are 128 world units apart: (`x`, `y`) is at offset + 128 ×
 (`x`, `y`).
+
+**Points on their own** (`war3map.w3e.bin` beside `war3map.w3e.bni`, for
+version control): `src/points.rs` has the table.
 
 **Text:** BNI, one `[w3e]` section, no points.
 

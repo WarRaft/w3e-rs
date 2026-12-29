@@ -16,6 +16,7 @@
 //! stored and reads its flags from them. The format, and which game writes
 //! which version, is in the README.
 
+pub mod points;
 pub mod ramps;
 pub mod text;
 
@@ -312,18 +313,6 @@ impl Terrain {
 
     /// The file's bytes.
     pub fn to_bytes(&self) -> BinResult<Vec<u8>> {
-        let count = self.width as usize * self.height as usize;
-        if self.points.len() != count {
-            return Err(BinError::new(
-                0,
-                format!(
-                    "{} points for a {}x{} grid, which has {count}",
-                    self.points.len(),
-                    self.width,
-                    self.height
-                ),
-            ));
-        }
         let mut w = Writer::new();
         w.bytes(&MAGIC);
         w.u32(self.version);
@@ -341,20 +330,44 @@ impl Terrain {
         w.u32(self.height);
         w.f32(self.offset_x);
         w.f32(self.offset_y);
-        let wide = self.version >= 12;
-        for p in &self.points {
-            w.u16(p.height);
-            w.u16(p.water);
-            if wide {
-                w.u16(p.flags);
-            } else {
-                w.u8(p.flags as u8);
-            }
-            w.u8(p.variation);
-            w.u8(p.layer);
-        }
+        write_points(&mut w, self)?;
         Ok(w.into_bytes())
     }
+}
+
+/// The points as the file has them, row by row.
+fn write_points(w: &mut Writer, t: &Terrain) -> BinResult<()> {
+    let count = t.width as usize * t.height as usize;
+    if t.points.len() != count {
+        return Err(BinError::new(0, format!("{} points for a {}x{} grid, which has {count}", t.points.len(), t.width, t.height)));
+    }
+    for p in &t.points {
+        w.u16(p.height);
+        w.u16(p.water);
+        if t.version >= 12 {
+            w.u16(p.flags);
+        } else {
+            w.u8(p.flags as u8);
+        }
+        w.u8(p.variation);
+        w.u8(p.layer);
+    }
+    Ok(())
+}
+
+/// `count` points of a file of `version`.
+fn read_points(r: &mut Reader, count: usize, version: u32) -> BinResult<Vec<Point>> {
+    let mut points = Vec::with_capacity(count);
+    for _ in 0..count {
+        points.push(Point {
+            height: r.u16()?,
+            water: r.u16()?,
+            flags: if version >= 12 { r.u16()? } else { r.u8()? as u16 },
+            variation: r.u8()?,
+            layer: r.u8()?,
+        });
+    }
+    Ok(points)
 }
 
 /// Reads a `war3map.w3e`. Every byte must be read.
@@ -391,19 +404,7 @@ pub fn parse(bytes: &[u8]) -> BinResult<Terrain> {
             r.remaining()
         )));
     }
-    let mut points = Vec::with_capacity(count);
-    for _ in 0..count {
-        let height = r.u16()?;
-        let water = r.u16()?;
-        let flags = if wide { r.u16()? } else { r.u8()? as u16 };
-        points.push(Point {
-            height,
-            water,
-            flags,
-            variation: r.u8()?,
-            layer: r.u8()?,
-        });
-    }
+    let points = read_points(&mut r, count, version)?;
     r.finish()?;
     Ok(Terrain {
         version,

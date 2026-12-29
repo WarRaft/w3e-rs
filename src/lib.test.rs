@@ -137,6 +137,9 @@ fn corpus() {
             "{}: differs after writing",
             entry.path().display()
         );
+        let header = crate::text::from_text(&crate::text::to_text(&t)).header.unwrap();
+        let kept = crate::points::parse(&crate::points::to_bytes(&t).unwrap()).unwrap();
+        assert!(crate::points::join(&header, kept).unwrap().to_bytes().unwrap() == bytes, "{}: differs from the text and the points", entry.path().display());
         files += 1;
         points += t.points.len();
     }

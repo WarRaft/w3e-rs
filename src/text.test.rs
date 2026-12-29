@@ -103,7 +103,7 @@ fn a_new_version_moves_the_flags() {
     t.point_mut(0, 0).unwrap().set_texture(v, 20);
     t.ground.resize(21, Rawcode(*b"Ldrt"));
     let err = header("[w3e]\nversion=11\n").apply(&mut t).unwrap_err();
-    assert!(err.contains("point (0, 0)"), "{err}");
+    assert!(err.message.contains("point (0, 0)"), "{err}");
     assert_eq!(t.version, 12);
 }
 
@@ -111,11 +111,11 @@ fn a_new_version_moves_the_flags() {
 fn what_the_points_forbid() {
     let mut t = small(11);
     let err = header("[w3e]\nground=Ldrt\n").apply(&mut t).unwrap_err();
-    assert!(err.contains("3 points use ground texture 1"), "{err}");
+    assert!(err.message.contains("3 points use Lgrs"), "{err}");
     let err = header("[w3e]\ncliffs=\n").apply(&mut t).unwrap_err();
-    assert!(err.contains("1 points use cliff texture 0"), "{err}");
+    assert!(err.message.contains("1 points use CLdi"), "{err}");
     let err = header("[w3e]\nwidth=4\n").apply(&mut t).unwrap_err();
-    assert!(err.contains("the width is 3"), "{err}");
+    assert!(err.message.contains("the width is 3"), "{err}");
     assert_eq!(t, small(11));
 }
 
